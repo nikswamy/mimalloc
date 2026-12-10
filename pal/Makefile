@@ -17,14 +17,16 @@ CACHE_DIR ?= $(BUILD)/_cache
 JOBS      ?= 64
 
 ROOT      := ..
-SOURCES   := $(ROOT)/src/alloc/page.c
+SOURCES   := $(ROOT)/src/alloc/page.c $(ROOT)/src/alloc/alloc.c
 PAL_OPTS  := -I $(ROOT)/include --include pal-config.h
 
 # Leaf helpers: address arithmetic and the free-list link codec
 FUNCS := mi_addr mi_ptr_pack mi_memtag_load mi_page_start mi_page_codec \
          mi_block_decode mi_block_encode mi_block_link mi_block_next \
          mi_block_set_next_ex mi_block_set_next mi_page_block_at mi_block_after \
-         mi_page_free_list_extend
+         mi_page_free_list_extend \
+         mi_page_block_size mi_page_usable_block_size mi_bounds_user_size mi_ptr_bounded_data \
+         mi_page_malloc_zero
 FUNCS += $(EXTRA_FUNCS)
 
 HEADERS := $(shell find $(ROOT)/include -name '*.h') pal-config.h

@@ -365,3 +365,108 @@ ghost fn ext_finish (q q2: prov) (bsize: SZ.t) (start last f: ptr) (#l #l0: list
   seg_append q2 bsize start l last (last :: l0) null;
   fold (blocks q2 bsize start (L.append l (last :: l0)))
 }
+
+(* ---------------------------------------------------------------------------
+   Popping the head of a free list (`mi_page_malloc_zero`)
+   --------------------------------------------------------------------------- *)
+
+open Pulse.Lib.C.Palow.Nullable
+
+(* At least `k` bytes the user may use *)
+let ublk (r: ptr) (k: nat) : slprop =
+  exists* (m: nat). region r m ** pure (m >= k)
+
+(* What an allocation returns: a block of at least `k` bytes, or NULL *)
+let ublock (r: ptr) (k: SZ.t) : slprop = unless_null r (ublk r (SZ.v k))
+
+(* Take the head off a non-empty free list: the head's link cell and tail, and
+   the rest of the list starting where its link points *)
+ghost fn pop_open (auth: ptr) (bsize: SZ.t) (hd: ptr) (#l: list ptr)
+  requires blocks (prov_of auth) bsize hd l ** pure (~(hd == null))
+  ensures  exists* (v: struct_mi_block_s) (n: ptr) (tl: list ptr).
+             struct_mi_block_s_pts_to hd 1.0R v ** block_tail hd bsize **
+             blocks (prov_of auth) bsize n tl **
+             pure (link_ok auth v.fld_next /\ encodes v.fld_next n /\
+                   (Nil? tl ==> n == null) /\ (Cons? tl ==> cell_ok (prov_of auth) n) /\
+                   cell_ok (prov_of auth) hd)
+{
+  blocks_head (prov_of auth) bsize hd l;
+  match l {
+    [] -> { unreachable () }
+    x :: tl -> {
+      unfold (blocks (prov_of auth) bsize hd l);
+      rewrite (seg (prov_of auth) bsize hd l null) as (seg (prov_of auth) bsize hd (x :: tl) null);
+      seg_cons_elim (prov_of auth) bsize hd x tl null;
+      with n. assert (free_block x bsize n);
+      free_block_elim x bsize n;
+      rewrite each x as hd;
+      fold (blocks (prov_of auth) bsize n tl);
+      blocks_head (prov_of auth) bsize n tl;
+      with v. assert (struct_mi_block_s_pts_to hd 1.0R v);
+      link_to_blocks auth v.fld_next n tl;
+    }
+  }
+}
+
+(* The decoded link names the rest of the list *)
+ghost fn pop_next (auth: ptr) (bsize: SZ.t) (x: UInt64.t) (r: ptr) (#n: ptr) (#tl: list ptr)
+  requires blocks (prov_of auth) bsize n tl
+  requires pure (encodes x n /\ decoded auth x r /\
+                 (Nil? tl ==> n == null) /\ (Cons? tl ==> cell_ok (prov_of auth) n))
+  ensures  blocks (prov_of auth) bsize r tl
+{
+  decoded_head auth x n r tl;
+  rewrite each n as r
+}
+
+(* A popped block as `k <= bsize` bytes for the user *)
+ghost fn block_to_user (b: ptr) (bsize k: SZ.t) (#v: struct_mi_block_s)
+  requires struct_mi_block_s_pts_to b 1.0R v ** block_tail b bsize
+  requires pure (SZ.v k <= SZ.v bsize)
+  ensures  ublock b k
+{
+  struct_mi_block_s_reveal b;
+  with r0. assert (mem_pts_to b 1.0R r0);
+  struct_mi_block_s_repr_len v r0;
+  unfold (block_tail b bsize);
+  mem_join b #_ #r0 8sz;
+  fold (region b (SZ.v bsize));
+  fold (ublk b (SZ.v k));
+  intro_unless_null b (ublk b (SZ.v k));
+  fold (ublock b k)
+}
+
+(* The bytes of a popped block, to be zeroed *)
+ghost fn block_to_region (b: ptr) (bsize: SZ.t) (#v: struct_mi_block_s)
+  requires struct_mi_block_s_pts_to b 1.0R v ** block_tail b bsize
+  ensures  region b (SZ.v bsize)
+{
+  struct_mi_block_s_reveal b;
+  with r0. assert (mem_pts_to b 1.0R r0);
+  struct_mi_block_s_repr_len v r0;
+  unfold (block_tail b bsize);
+  mem_join b #_ #r0 8sz;
+  fold (region b (SZ.v bsize))
+}
+
+(* Zeroed bytes as `k <= bsize` bytes for the user *)
+ghost fn region_to_user (b: ptr) (bsize k: SZ.t)
+  requires region b (SZ.v bsize) ** pure (SZ.v k <= SZ.v bsize)
+  ensures  ublock b k
+{
+  fold (ublk b (SZ.v k));
+  intro_unless_null b (ublk b (SZ.v k));
+  fold (ublock b k)
+}
+
+(* Put a popped head back (the list is left as it was) *)
+ghost fn pop_undo (auth: ptr) (bsize: SZ.t) (hd: ptr) (#v: struct_mi_block_s) (#n: ptr) (#tl: list ptr)
+  requires struct_mi_block_s_pts_to hd 1.0R v ** block_tail hd bsize ** blocks (prov_of auth) bsize n tl
+  requires pure (encodes v.fld_next n /\ cell_ok (prov_of auth) hd)
+  ensures  exists* (l: list ptr). blocks (prov_of auth) bsize hd l
+{
+  free_block_intro hd bsize n;
+  unfold (blocks (prov_of auth) bsize n tl);
+  seg_cons_intro (prov_of auth) bsize hd n tl null;
+  fold (blocks (prov_of auth) bsize hd (hd :: tl))
+}

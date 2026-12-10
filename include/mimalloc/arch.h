@@ -393,7 +393,7 @@ static inline bool mi_ptr_signed_is_null(mi_ptr_signed_t p) {
 // The bounds size for a pointer to `size` bytes that is handed out to the user. On CHERI this is never zero:
 // a zero-length capability can be validly derived at the end of a neighbouring block (which may be the start of
 // another block), so `mi_free` rejects zero-length capabilities.
-static inline size_t mi_bounds_user_size(size_t size) {
+static inline size_t mi_bounds_user_size(size_t size) _ensures(return == size) {
   #if MI_CHERI
   return (size==0 ? 1 : size);
   #else
@@ -431,7 +431,7 @@ static inline void* mi_ptr_bounded(void* p, size_t size) {
 }
 
 // Restrict a (non-NULL) pointer to `size` bytes and data permissions only
-static inline void* mi_ptr_bounded_data(void* p, size_t size) {
+static inline void* mi_ptr_bounded_data(_plain void* p, size_t size) _ensures(_inline_pulse(rewrites_to $(return) $(p))) {
   #if MI_CHERI
   return mi_ptr_bounded(__builtin_cheri_perms_and(p, ~(size_t)MI_CHERI_PERMS_NOT_DATA), size);
   #else

@@ -17,7 +17,8 @@ terms of the MIT license. A copy of the license can be found in the file
 #include "../arena/arena.h"
 #include "../track.h"
 
-mi_decl_restrict void* _mi_malloc_generic(mi_theap_t* theap, size_t size, size_t zero_huge_alignment, mi_page_t** ppage) mi_attr_noexcept mi_attr_malloc;
+mi_decl_restrict void* _mi_malloc_generic(mi_theap_t* theap, size_t size, size_t zero_huge_alignment, _nullable mi_page_t** ppage) mi_attr_noexcept mi_attr_malloc
+  _ensures(_inline_pulse(MiPal.ublock $(return) $(size)));
 mi_decl_restrict void* _mi_malloc_generic_no_sample(mi_theap_t* theap, size_t size, bool zero, mi_page_t** ppage) mi_attr_noexcept mi_attr_malloc;
 
 void          _mi_page_retire(mi_page_t* page) mi_attr_noexcept;       // free the page if there are no other pages with many free blocks
@@ -53,7 +54,7 @@ static inline mi_page_queue_t* mi_page_queue(const mi_theap_t* theap, size_t siz
 }
 
 // Get the block size of a page
-static inline size_t mi_page_block_size(const mi_page_t* page) {
+static inline size_t mi_page_block_size(const mi_page_t* page) _ensures(return == page->block_size) {
   mi_assert_internal(page->block_size > 0);
   return page->block_size;
 }
@@ -141,7 +142,7 @@ static inline bool mi_page_is_singleton(const mi_page_t* page) {
 
 // Get the usable block size of a page without fixed padding.
 // This may still include internal padding due to alignment and rounding up size classes.
-static inline size_t mi_page_usable_block_size(const mi_page_t* page) {
+static inline size_t mi_page_usable_block_size(const mi_page_t* page) _ensures(return == page->block_size) {
   return mi_page_block_size(page) - MI_PADDING_SIZE;
 }
 

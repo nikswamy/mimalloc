@@ -51,7 +51,9 @@ static mi_decl_noinline void mi_page_block_setup_padding(mi_page_t* page, mi_blo
 
 // C++ new handler support
 static void* mi_theap_new_handler(mi_theap_t* theap, size_t size);
-static mi_decl_noinline void* mi_malloc_generic_new(mi_theap_t* theap, size_t size, size_t zero_huge_alignment, mi_page_t** ppage) {
+static mi_decl_noinline void* mi_malloc_generic_new(mi_theap_t* theap, size_t size, size_t zero_huge_alignment, _nullable mi_page_t** ppage)
+  _ensures(_inline_pulse(MiPal.ublock $(return) $(size)))
+{
   void* p = _mi_malloc_generic(theap, size, zero_huge_alignment, ppage);
   if (p == NULL) { return mi_theap_new_handler(theap, size - MI_PADDING_SIZE); }
   return p;
@@ -75,9 +77,29 @@ static mi_decl_noinline mi_decl_restrict void* mi_theap_malloc_sampled_new(mi_th
 // Fall back to generic allocation only if the list is empty.
 // Note: even though there is a lot of checks etc in the source,
 // in release mode the (inlined) routine is about 7 to 10 instructions with a single test.
-static void* _mi_page_malloc_corrupted(mi_theap_t* theap, mi_page_t* page, size_t size, bool zero) mi_attr_noexcept;
+static void* _mi_page_malloc_corrupted(mi_theap_t* theap, mi_page_t* page, size_t size, bool zero) mi_attr_noexcept
+  _requires(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
+  _requires(_inline_pulse(exists* (l: list ptr). MiPal.blocks (prov_of $(page->page_start)) $(page->block_size) $(page->free) l))
+  _requires(size <= page->block_size)
+  _requires(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+  _ensures(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+  _ensures(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
+  _ensures(_inline_pulse(exists* (l: list ptr). MiPal.blocks (prov_of $(page->page_start)) $(page->block_size) $(page->free) l))
+  _ensures(_inline_pulse(pure ($(page->page_start) == $(_old(page->page_start)))))
+  _ensures(page->block_size == _old(page->block_size))
+  _ensures(_inline_pulse(MiPal.ublock $(return) $(size)));
 
-static mi_decl_forceinline mi_decl_restrict void* mi_page_malloc_zero(mi_theap_t* theap, mi_page_t* page, size_t size, size_t sample_countdown, bool zero, bool is_new, mi_page_t** ppage)
+static mi_decl_forceinline mi_decl_restrict void* mi_page_malloc_zero(mi_theap_t* theap, mi_page_t* page, size_t size, size_t sample_countdown, bool zero, bool is_new, _nullable mi_page_t** ppage)
+  _requires(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
+  _requires(_inline_pulse(exists* (l: list ptr). MiPal.blocks (prov_of $(page->page_start)) $(page->block_size) $(page->free) l))
+  _requires(size <= page->block_size)
+  _requires(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+  _ensures(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+  _ensures(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
+  _ensures(_inline_pulse(exists* (l: list ptr). MiPal.blocks (prov_of $(page->page_start)) $(page->block_size) $(page->free) l))
+  _ensures(_inline_pulse(pure ($(page->page_start) == $(_old(page->page_start)))))
+  _ensures(page->block_size == _old(page->block_size))
+  _ensures(_inline_pulse(MiPal.ublock $(return) $(size)))
 {
   if (page->block_size != 0) { // not the empty theap
     mi_assert_internal(mi_page_block_size(page) >= size);
@@ -103,14 +125,17 @@ static mi_decl_forceinline mi_decl_restrict void* mi_page_malloc_zero(mi_theap_t
   }
   mi_assert_internal(block != NULL && mi_ptr_page(block) == page);
   if (ppage != NULL) { *ppage = page; };
+  _ghost_stmt(MiPal.pop_open $(page->page_start) $(page->block_size) $(block));
 
   // pop from the free list
   const mi_encoded_t x = mi_block_link(block);
   bool valid;
   mi_block_t* const next = mi_block_decode(page, block, x, &valid);
   if mi_unlikely(!valid) {
+    _ghost_stmt(MiPal.pop_undo $(page->page_start) $(page->block_size) $(block));
     return _mi_page_malloc_corrupted(theap, page, size, zero);  // as a tail call so the fast path needs no stack frame
   }
+  _ghost_stmt(MiPal.pop_next $(page->page_start) $(page->block_size) $(x) $(next));
   mi_track_mem_undefined(block,sizeof(*block));
 
   #if MI_SECURE>=1
@@ -162,6 +187,8 @@ static mi_decl_forceinline mi_decl_restrict void* mi_page_malloc_zero(mi_theap_t
     if (!page->free_is_zero) {
       mi_assert_internal(bsize%MI_SIZE_SIZE == 0);
       #if !MI_PADDING
+      _ghost_stmt(MiPal.block_to_region $(block) $(bsize));
+      _ghost_stmt(pal_at_call MiPal.region_to_user $(block) $(bsize) $(size));
       return mi_ptr_bounded_data(mi_memzero_block(block,bsize), mi_bounds_user_size(size));  // use tail-call
       #else
       mi_memzero_block(block,bsize);
@@ -177,6 +204,7 @@ static mi_decl_forceinline mi_decl_restrict void* mi_page_malloc_zero(mi_theap_t
   #if MI_PADDING // && !MI_TRACK_ENABLED
   mi_page_block_setup_padding(page,block,size);
   #endif
+  _ghost_stmt(MiPal.block_to_user $(block) $(bsize) $(size));
   return mi_ptr_bounded_data(block, mi_bounds_user_size(size - MI_PADDING_SIZE));  // bounded to the requested size (see `mi_usable_size`)
 }
 

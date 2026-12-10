@@ -212,7 +212,11 @@ static inline void* mi_memzero_aligned(void* dst, size_t n) {
 
 
 // Zero a block: blocks are always aligned with a positive bsize in machine-word bytes.
-static mi_decl_forceinline void* mi_memzero_block(mi_block_t* dst, size_t bsize) {
+static mi_decl_forceinline void* mi_memzero_block(_plain mi_block_t* dst, size_t bsize)
+  _requires(_inline_pulse(MiPal.region $(dst) (SizeT.v $(bsize))))
+  _ensures(_inline_pulse(rewrites_to $(return) $(dst)))
+  _ensures(_inline_pulse(MiPal.region $(dst) (SizeT.v $(bsize))))
+{
   mi_assert_internal(bsize%MI_SIZE_SIZE == 0);
   mi_assert_internal(bsize > 0);
   mi_assert_internal(mi_is_aligned(dst,MI_SIZE_SIZE));
