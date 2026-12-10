@@ -29,7 +29,8 @@ FUNCS := mi_addr mi_ptr_pack mi_memtag_load mi_page_start mi_page_codec \
          mi_page_malloc_zero \
          mi_xused_used_count mi_check_padding_on_free mi_check_double_free mi_page_usable_size_of \
          mi_block_free_clear _mi_page_qsbr_clear mi_free_block_local \
-         mi_page_used mi_page_all_free mi_block_next_is_valid mi_page_capacity_size mi_page_thread_collect_to_local
+         mi_page_used mi_page_all_free mi_block_next_is_valid mi_page_capacity_size mi_page_thread_collect_to_local \
+         mi_page_local_free_to_free_now _mi_page_free_collect
 FUNCS += $(EXTRA_FUNCS)
 
 HEADERS := $(shell find $(ROOT)/include -name '*.h') pal-config.h

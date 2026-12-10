@@ -39,7 +39,12 @@ bool          _mi_page_free(mi_page_t* page, mi_page_queue_t* pq);     // false 
 void          _mi_page_abandon(mi_page_t* page, mi_page_queue_t* pq, bool owner_done);  // abandon the page, to be picked up by another thread...
 void          _mi_deferred_free(mi_theap_t* theap, bool force);
 void          _mi_page_check_free_lists(const mi_page_t* page);   // check an empty page before it is freed (at `MI_SECURE>=1`)
-bool          _mi_page_free_collect(mi_page_t* page, bool force);  // returns `true` if cross-thread free'd blocks were collected
+bool          _mi_page_free_collect(mi_page_t* page, bool force)  // returns `true` if cross-thread free'd blocks were collected
+  _requires(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start)))) _ensures(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
+  _requires(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused)))) _ensures(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+  _requires(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free))) _ensures(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
+  _ensures(_inline_pulse(pure ($(page->page_start) == $(_old(page->page_start)))))
+  _ensures(page->block_size == _old(page->block_size));
 mi_block_t*   _mi_page_free_collect_partly(mi_page_t* page, mi_block_t* head);
 mi_decl_nodiscard bool _mi_page_init(mi_theap_t* theap, mi_page_t* page);
 void          _mi_page_update_stats(mi_page_t* page);

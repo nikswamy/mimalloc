@@ -17,7 +17,12 @@ void       _mi_page_local_free_to_free_now(mi_page_t* page);
 mi_page_t* _mi_page_fresh_alloc(mi_theap_t* theap, mi_page_queue_t* pq, size_t block_size, size_t page_alignment);
 mi_page_t* _mi_page_fresh(mi_theap_t* theap, mi_page_queue_t* pq);
 void       _mi_page_to_full(mi_page_t* page, mi_page_queue_t* pq);
-void       _mi_page_update_sample_countdown(mi_page_t* page);
+void       _mi_page_update_sample_countdown(mi_page_t* page)
+  _requires(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start)))) _ensures(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
+  _requires(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused)))) _ensures(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+  _requires(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free))) _ensures(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
+  _ensures(_inline_pulse(pure ($(page->page_start) == $(_old(page->page_start)))))
+  _ensures(page->block_size == _old(page->block_size));
 
 static inline void _mi_theap_qsbr_collect_delayed(mi_theap_t* theap) {
 #if MI_QSBR

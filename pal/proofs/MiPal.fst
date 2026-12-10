@@ -634,3 +634,75 @@ ghost fn walk_link (ps: ptr) (bsize: SZ.t) (hd last free lfree: ptr)
   fold (blocks (prov_of ps) bsize hd (L.append pre (last :: l2)));
   fold (page_lists ps bsize free hd)
 }
+
+(* ---------------------------------------------------------------------------
+   Moving `local_free` to `free` (`_mi_page_free_collect`)
+   --------------------------------------------------------------------------- *)
+
+(* The free list, set aside while `local_free` is walked *)
+let free_list (q: prov) (bsize: SZ.t) (hd: ptr) : slprop = exists* (l: list ptr). blocks q bsize hd l
+
+ghost fn lists_open (ps: ptr) (bsize: SZ.t) (free lfree: ptr)
+  requires page_lists ps bsize free lfree
+  ensures  free_list (prov_of ps) bsize free ** (exists* (l2: list ptr). blocks (prov_of ps) bsize lfree l2)
+{
+  unfold (page_lists ps bsize free lfree);
+  fold (free_list (prov_of ps) bsize free)
+}
+
+(* With `free` empty, `local_free` becomes `free` *)
+ghost fn lists_take (ps: ptr) (bsize: SZ.t) (free lfree: ptr)
+  requires page_lists ps bsize free lfree ** pure (free == null)
+  ensures  page_lists ps bsize lfree null
+{
+  unfold (page_lists ps bsize free lfree);
+  rewrite each free as null;
+  fold (page_lists ps bsize lfree null)
+}
+
+(* The walk stopped after a block: open that block for relinking, dropping
+   anything not visited *)
+ghost fn walk_end (q: prov) (bsize: SZ.t) (hd last next: ptr)
+  requires walk q bsize hd last next ** (exists* (l: list ptr). blocks q bsize next l)
+  requires pure (~(is_null last))
+  ensures  exists* (pre: list ptr).
+             seg q bsize hd pre last ** struct_mi_block_s_pts_to_uninit last ** block_tail last bsize **
+             pure (cell_ok q last)
+{
+  drop_ (exists* (l: list ptr). blocks q bsize next l);
+  unfold (walk q bsize hd last next);
+  rewrite (walked q bsize hd last next)
+       as (exists* (l: list ptr). seg q bsize hd l last ** free_block last bsize next ** pure (cell_ok q last));
+  free_block_elim last bsize next;
+  with v. assert (struct_mi_block_s_pts_to last 1.0R v);
+  struct_mi_block_s_forget last;
+}
+
+(* The visited part, relinked to `free`, is the new free list *)
+ghost fn walk_append (q: prov) (bsize: SZ.t) (hd last free: ptr)
+  (#pre: list ptr) (#v: struct_mi_block_s)
+  requires seg q bsize hd pre last ** struct_mi_block_s_pts_to last 1.0R v ** block_tail last bsize **
+           free_list q bsize free
+  requires pure (encodes v.fld_next free /\ cell_ok q last)
+  ensures  free_list q bsize hd
+{
+  unfold (free_list q bsize free);
+  with l1. assert (blocks q bsize free l1);
+  free_block_intro last bsize free;
+  unfold (blocks q bsize free l1);
+  seg_cons_intro q bsize last free l1 null;
+  seg_append q bsize hd pre last (last :: l1) null;
+  fold (blocks q bsize hd (L.append pre (last :: l1)));
+  fold (free_list q bsize hd)
+}
+
+(* `local_free` was emptied *)
+ghost fn lists_close (ps: ptr) (bsize: SZ.t) (free: ptr)
+  requires free_list (prov_of ps) bsize free
+  ensures  page_lists ps bsize free null
+{
+  unfold (free_list (prov_of ps) bsize free);
+  seg_nil_intro (prov_of ps) bsize null;
+  fold (blocks (prov_of ps) bsize null []);
+  fold (page_lists ps bsize free null)
+}

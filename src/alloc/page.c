@@ -463,11 +463,19 @@ static mi_block_t* mi_page_local_free_hold_back(mi_page_t* page) {
 #endif
 
 // Move the local free list to the (empty) free list regardless of any reuse delay.
-static inline void mi_page_local_free_to_free_now(mi_page_t* page) {
+static inline void mi_page_local_free_to_free_now(mi_page_t* page)
+  _requires(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start)))) _ensures(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
+  _requires(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused)))) _ensures(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+  _requires(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free))) _ensures(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
+  _ensures(_inline_pulse(pure ($(page->page_start) == $(_old(page->page_start)))))
+  _ensures(page->block_size == _old(page->block_size))
+  _requires(_inline_pulse(pure ($(page->free) == null)))
+{
   mi_assert_internal(page->free == NULL && page->local_free != NULL);
   #if (MI_SECURE_HOLD_BACK > 0)
   page->free = mi_page_local_free_hold_back(page);
   #else
+  _ghost_stmt(MiPal.lists_take $(page->page_start) $(page->block_size) $(page->free) $(page->local_free));
   page->free = page->local_free;
   page->local_free = NULL;
   #endif
@@ -491,15 +499,28 @@ bool _mi_page_local_free_to_free(mi_page_t* page) {
 }
 #endif
 
-bool _mi_page_free_collect(mi_page_t* page, bool force) {
+bool _mi_page_free_collect(mi_page_t* page, bool force)
+{
   mi_assert_internal(page!=NULL);
 
   // collect the thread free list
   const bool collected_xfree = mi_page_thread_free_collect(page);
 
   // and the local free list
-  if (page->local_free != NULL) {
-    if mi_likely(page->free == NULL) {
+  if (page->local_free != NULL)
+    _ensures(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
+    _ensures(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+    _ensures(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
+    _ensures(_inline_pulse(pure ($(page->page_start) == $(_old(page->page_start)))))
+    _ensures(page->block_size == _old(page->block_size))
+  {
+    if mi_likely(page->free == NULL)
+    _ensures(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
+      _ensures(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+      _ensures(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
+      _ensures(_inline_pulse(pure ($(page->page_start) == $(_old(page->page_start)))))
+      _ensures(page->block_size == _old(page->block_size))
+    {
       // usual case
       #if (MI_SECURE_REUSE_DELAY > 0)
       // blocks freed by other threads are not delayed (as they were already delayed in the thread-free list)
@@ -509,7 +530,13 @@ bool _mi_page_free_collect(mi_page_t* page, bool force) {
       mi_page_local_free_to_free_now(page);
       #endif
     }
-    if (force && page->local_free != NULL) {
+    if (force && page->local_free != NULL)
+    _ensures(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
+      _ensures(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+      _ensures(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
+      _ensures(_inline_pulse(pure ($(page->page_start) == $(_old(page->page_start)))))
+      _ensures(page->block_size == _old(page->block_size))
+    {
       // append -- only on shutdown (force) as this is a linear operation
       const size_t max_count = page->capacity;
       #if !MI_ENCODE_FREELIST
@@ -518,7 +545,21 @@ bool _mi_page_free_collect(mi_page_t* page, bool force) {
       size_t count = 0;
       mi_block_t* tail = NULL;
       mi_block_t* next = page->local_free;
-      do {
+      _ghost_stmt(MiPal.lists_open $(page->page_start) $(page->block_size) $(page->free) $(page->local_free));
+      _ghost_stmt(MiPal.walk_init (prov_of $(page->page_start)) $(page->block_size) $(page->local_free));
+      do
+        _do_while_first(first)
+        _invariant(_inline_pulse(MiPal.walk (prov_of $(page->page_start)) $(page->block_size) $(page->local_free) $(tail) $(next)))
+        _invariant(_inline_pulse(exists* (l: list ptr). MiPal.blocks (prov_of $(page->page_start)) $(page->block_size) $(next) l))
+        _invariant(_inline_pulse(MiPal.free_list (prov_of $(page->page_start)) $(page->block_size) $(page->free)))
+        _invariant(_inline_pulse(pure (~($(page->local_free) == null) /\ ($(first) ==> $(next) == $(page->local_free)))))
+        _invariant(first ==> count == 0)
+        _invariant((_specint)count <= (_specint)max_count + 1)
+        _invariant(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
+        _invariant(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+        _invariant(_inline_pulse(pure ($(page->page_start) == $(_old(page->page_start)))))
+        _invariant(page->block_size == _old(page->block_size))
+      {
         #if !MI_ENCODE_FREELIST  // (otherwise links are already checked in `mi_block_next`)
         if mi_unlikely(!mi_block_next_is_valid(page, next, capacity_size)) {
           _mi_error_block_next_is_invalid(page, tail, next);
@@ -526,20 +567,32 @@ bool _mi_page_free_collect(mi_page_t* page, bool force) {
         }
         #endif
         count++;
+        _ghost_stmt(MiPal.walk_open $(page->page_start) $(page->block_size) $(page->local_free) $(tail) $(next));
         tail = next;
         next = mi_block_next(page, tail);
+        _ghost_stmt(MiPal.walk_close $(page->page_start) $(page->block_size) $(page->local_free) $(tail) $(tail->next) $(next));
       } while (next != NULL && count <= max_count);
 
       // if `count > max_count` there was a memory corruption (possibly infinite list due to a double free)
       if mi_unlikely(count > max_count) {
         _mi_error_message(EFAULT, "corrupted local-free list in page %p with block size %zu (possibly due to a double free)\n", page, mi_page_block_size(page));
       }
-      if mi_likely(tail != NULL) {
+      if mi_likely(tail != NULL)
+        _ensures(_inline_pulse(MiPal.free_list (prov_of $(page->page_start)) $(page->block_size) $(page->free)))
+        _ensures(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
+        _ensures(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+        _ensures(_inline_pulse(pure ($(page->page_start) == $(_old(page->page_start)))))
+        _ensures(page->block_size == _old(page->block_size))
+      {
+        _ghost_stmt(MiPal.walk_end (prov_of $(page->page_start)) $(page->block_size) $(page->local_free) $(tail) $(next));
         mi_block_set_next(page, tail, page->free);
+        _ghost_stmt(MiPal.walk_append (prov_of $(page->page_start)) $(page->block_size) $(page->local_free) $(tail) $(page->free));
         page->free = page->local_free;
         page->free_is_zero = false;
       }
+      else { _ghost_stmt(MiPal.walk_drop (prov_of $(page->page_start)) $(page->block_size) $(page->local_free) $(tail) $(next)); }
       page->local_free = NULL;
+      _ghost_stmt(MiPal.lists_close $(page->page_start) $(page->block_size) $(page->free));
     }
     _mi_page_update_sample_countdown(page);
   }
