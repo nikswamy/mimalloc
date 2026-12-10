@@ -689,7 +689,7 @@ static void mi_error_message_va(int err, const char* prefix, const char* fmt, va
   #endif
 }
 
-void _mi_error_message(int err, const char* fmt, ...) {
+void _mi_error_message(int err, const _array char* fmt, ...) {
   va_list args;
   va_start(args, fmt);
   mi_error_message_va(err, "mimalloc: error: ", fmt, args);
@@ -718,7 +718,7 @@ mi_decl_noinline mi_block_t* _mi_error_block_next_is_corrupted(const mi_page_t* 
   return NULL;
 }
 
-mi_decl_noinline void _mi_error_block_next_is_invalid(const mi_page_t* page, const mi_block_t* block, const mi_block_t* next) {
+mi_decl_noinline void _mi_error_block_next_is_invalid(const mi_page_t* page, _plain const mi_block_t* block, _plain const mi_block_t* next) {
   _mi_error_message(EFAULT, "corrupted free list entry at %p in page %p with block size %zu: invalid link %p\n", block, page, mi_page_block_size(page), next);
 }
 

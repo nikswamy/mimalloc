@@ -337,9 +337,15 @@ void _mi_page_update_sample_countdown(mi_page_t* page)
   Page collect the `local_free` and `thread_free` lists
 ----------------------------------------------------------- */
 
-static void mi_page_thread_collect_to_local(mi_page_t* page, mi_block_t* head)
+static void mi_page_thread_collect_to_local(mi_page_t* page, _plain mi_block_t* head)
+  _requires(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start)))) _ensures(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
+  _requires(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused)))) _ensures(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+  _requires(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free))) _ensures(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
+  _requires(_inline_pulse(exists* (l: list ptr). MiPal.blocks (prov_of $(page->page_start)) $(page->block_size) $(head) l))
+  _ensures(_inline_pulse(pure ($(page->page_start) == $(_old(page->page_start)))))
+  _ensures(page->block_size == _old(page->block_size))
 {
-  if (head == NULL) return;
+  if (head == NULL) { _ghost_stmt(drop_ (exists* (l: list ptr). MiPal.blocks (prov_of $(page->page_start)) $(page->block_size) $(head) l)); return; }
 
   // find the last block in the list -- also to get a proper use count (without data races)
   // and check each link to detect use-after-free writes (with the bounds hoisted out of the loop)
@@ -350,43 +356,74 @@ static void mi_page_thread_collect_to_local(mi_page_t* page, mi_block_t* head)
   size_t count = 0;
   mi_block_t* last = NULL;
   mi_block_t* next = head;
-  do {
+  _ghost_stmt(MiPal.walk_init (prov_of $(page->page_start)) $(page->block_size) $(head));
+  do
+    _do_while_first(first)
+    _invariant(_inline_pulse(MiPal.walk (prov_of $(page->page_start)) $(page->block_size) $(head) $(last) $(next)))
+    _invariant(_inline_pulse(exists* (l: list ptr). MiPal.blocks (prov_of $(page->page_start)) $(page->block_size) $(next) l))
+    _invariant(_inline_pulse(pure (~($(head) == null) /\ ($(first) ==> $(next) == $(head)))))
+    _invariant(first ==> count == 0)
+    _invariant((_specint)count <= (_specint)max_count + 1)
+    _invariant(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
+    _invariant(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+    _invariant(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
+    _invariant(_inline_pulse(pure ($(page->page_start) == $(_old(page->page_start)))))
+    _invariant(page->block_size == _old(page->block_size))
+  {
     #if !MI_ENCODE_FREELIST  // (otherwise links are already checked in `mi_block_next`)
     if mi_unlikely(!mi_block_next_is_valid(page, next, capacity_size)) {
+      _ghost_stmt(MiPal.walk_drop (prov_of $(page->page_start)) $(page->block_size) $(head) $(last) $(next));
       _mi_error_block_next_is_invalid(page, last, next);
       return; // the thread-free items cannot be freed
     }
     #endif
     count++;
+    _ghost_stmt(MiPal.walk_open $(page->page_start) $(page->block_size) $(head) $(last) $(next));
     last = next;
     next = mi_block_next(page, last);
+    _ghost_stmt(MiPal.walk_close $(page->page_start) $(page->block_size) $(head) $(last) $(last->next) $(next));
   } while (next != NULL && count <= max_count);
 
   // if `count > max_count` there was a memory corruption (possibly infinite list due to double multi-threaded free)
   if mi_unlikely(count > max_count) {
+    _ghost_stmt(MiPal.walk_drop (prov_of $(page->page_start)) $(page->block_size) $(head) $(last) $(next));
     _mi_error_message(EFAULT, "corrupted thread-free list in page %p with block size %zu (possibly due to a cross-thread double free)\n", page, mi_page_block_size(page));
     return; // the thread-free items cannot be freed
   }
   // if `count > page->used` there was another kind memory corruption (either in the page meta-data or in the linked list)
   else if mi_unlikely(count > mi_page_used(page)) {
+    _ghost_stmt(MiPal.walk_drop (prov_of $(page->page_start)) $(page->block_size) $(head) $(last) $(next));
     _mi_error_message(EFAULT, "corrupted meta-data in thread-free list in page %p with block size %zu\n", page, mi_page_block_size(page));
     return; // the thread-free items cannot be freed
   }
 
   // and append the current local free list
+  _ghost_stmt(MiPal.walk_finish $(page->page_start) $(page->block_size) $(head) $(last) $(next) $(page->free) $(page->local_free));
   mi_block_set_next(page, last, page->local_free);
+  _ghost_stmt(MiPal.walk_link $(page->page_start) $(page->block_size) $(head) $(last) $(page->free) $(page->local_free));
   page->local_free = head;
 
   // update counts now
   mi_assert_internal(count <= UINT16_MAX);
   mi_assert_internal(mi_page_used(page) >= count);
   page->xused.used_alloc -= count; // page->used = page->used - (uint16_t)count;
-  if (mi_page_all_free(page)) { _mi_page_qsbr_clear(page); }
+  if (mi_page_all_free(page))
+    _ensures(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+    _ensures(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
+    _ensures(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
+    _ensures(_inline_pulse(pure ($(page->page_start) == $(_old(page->page_start)))))
+    _ensures(page->block_size == _old(page->block_size))
+  { _mi_page_qsbr_clear(page); }
 }
 
 // Collect the thread free list while preserving ownership.
 // Returns `true` if a non-empty thread free list was collected.
 static bool mi_page_thread_free_collect(mi_page_t* page)
+  _requires(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start)))) _ensures(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
+  _requires(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused)))) _ensures(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+  _requires(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free))) _ensures(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
+  _ensures(_inline_pulse(pure ($(page->page_start) == $(_old(page->page_start)))))
+  _ensures(page->block_size == _old(page->block_size))
 {
   if mi_likely(mi_page_thread_free(page) == NULL) return false;
   const mi_thread_free_t tfree = mi_atomic_and_acquire(&page->xthread_free, mi_tf_create(NULL, true));

@@ -513,3 +513,124 @@ ghost fn dead_region (b: ptr) (n: nat)
   requires region b n ** pure False
   ensures  emp
 { unreachable () }
+
+(* ---------------------------------------------------------------------------
+   Walking a free list to its last block (`mi_page_thread_collect_to_local`,
+   the forced append in `_mi_page_free_collect`)
+   --------------------------------------------------------------------------- *)
+
+(* A walk from `hd` that has visited up to `last` (NULL before the first step)
+   and is about to visit `next` *)
+let walked (q: prov) (bsize: SZ.t) (hd last next: ptr) : slprop =
+  if is_null last then emp
+  else exists* (l: list ptr). seg q bsize hd l last ** free_block last bsize next ** pure (cell_ok q last)
+
+let walk (q: prov) (bsize: SZ.t) (hd last next: ptr) : slprop =
+  pure (is_null last ==> next == hd) ** walked q bsize hd last next
+
+ghost fn walk_init (q: prov) (bsize: SZ.t) (hd: ptr)
+  requires emp
+  ensures  walk q bsize hd null hd
+{
+  rewrite emp as (walked q bsize hd null hd);
+  fold (walk q bsize hd null hd)
+}
+
+(* Visit `next`: everything before it is a segment, and its cell is open *)
+ghost fn walk_open (auth: ptr) (bsize: SZ.t) (hd last next: ptr) (#l: list ptr)
+  requires walk (prov_of auth) bsize hd last next ** blocks (prov_of auth) bsize next l
+  requires pure (~(next == null))
+  ensures  exists* (pre: list ptr) (v: struct_mi_block_s) (n: ptr) (tl: list ptr).
+             seg (prov_of auth) bsize hd pre next **
+             struct_mi_block_s_pts_to next 1.0R v ** block_tail next bsize **
+             blocks (prov_of auth) bsize n tl **
+             pure (link_ok auth v.fld_next /\ encodes v.fld_next n /\
+                   (Nil? tl ==> n == null) /\ (Cons? tl ==> cell_ok (prov_of auth) n) /\
+                   cell_ok (prov_of auth) next)
+{
+  pop_open auth bsize next;
+  unfold (walk (prov_of auth) bsize hd last next);
+  if (is_null last) {
+    rewrite (walked (prov_of auth) bsize hd last next) as emp;
+    seg_nil_intro (prov_of auth) bsize next;
+    rewrite (seg (prov_of auth) bsize next [] next) as (seg (prov_of auth) bsize hd [] next);
+  } else {
+    rewrite (walked (prov_of auth) bsize hd last next)
+         as (exists* (l: list ptr). seg (prov_of auth) bsize hd l last ** free_block last bsize next ** pure (cell_ok (prov_of auth) last));
+    with pl. assert (seg (prov_of auth) bsize hd pl last);
+    seg_snoc (prov_of auth) bsize hd pl last next;
+  }
+}
+
+(* The visited block, its link decoded to `r`, becomes the walk's last *)
+ghost fn walk_close (auth: ptr) (bsize: SZ.t) (hd b: ptr) (x: UInt64.t) (r: ptr)
+  (#pre: list ptr) (#v: struct_mi_block_s) (#n: ptr) (#tl: list ptr)
+  requires seg (prov_of auth) bsize hd pre b **
+           struct_mi_block_s_pts_to b 1.0R v ** block_tail b bsize **
+           blocks (prov_of auth) bsize n tl
+  requires pure (x == v.fld_next /\ encodes v.fld_next n /\ decoded auth x r /\
+                 (Nil? tl ==> n == null) /\ (Cons? tl ==> cell_ok (prov_of auth) n) /\
+                 cell_ok (prov_of auth) b)
+  ensures  walk (prov_of auth) bsize hd b r ** blocks (prov_of auth) bsize r tl
+{
+  decoded_head auth x n r tl;
+  rewrite each n as r;
+  free_block_intro b bsize r;
+  null_addr;
+  assert pure (~(is_null b));
+  rewrite (exists* (l: list ptr). seg (prov_of auth) bsize hd l b ** free_block b bsize r ** pure (cell_ok (prov_of auth) b))
+       as (walked (prov_of auth) bsize hd b r);
+  fold (walk (prov_of auth) bsize hd b r)
+}
+
+(* Give up on a walk (the blocks are leaked) *)
+ghost fn walk_drop (q: prov) (bsize: SZ.t) (hd last next: ptr)
+  requires walk q bsize hd last next ** (exists* (l: list ptr). blocks q bsize next l)
+  ensures  emp
+{
+  drop_ (walk q bsize hd last next);
+  drop_ (exists* (l: list ptr). blocks q bsize next l)
+}
+
+(* The walk reached the end: open the last cell for relinking, and the page's
+   lists for appending *)
+ghost fn walk_finish (ps: ptr) (bsize: SZ.t) (hd last next free lfree: ptr)
+  requires walk (prov_of ps) bsize hd last next ** (exists* (l: list ptr). blocks (prov_of ps) bsize next l)
+  requires page_lists ps bsize free lfree
+  requires pure (next == null /\ ~(hd == null))
+  ensures  exists* (pre: list ptr) (l1 l2: list ptr).
+             seg (prov_of ps) bsize hd pre last ** struct_mi_block_s_pts_to_uninit last ** block_tail last bsize **
+             blocks (prov_of ps) bsize free l1 ** blocks (prov_of ps) bsize lfree l2 **
+             pure (cell_ok (prov_of ps) last)
+{
+  drop_ (exists* (l: list ptr). blocks (prov_of ps) bsize next l);
+  unfold (page_lists ps bsize free lfree);
+  unfold (walk (prov_of ps) bsize hd last next);
+  if (is_null last) {
+    rewrite (walked (prov_of ps) bsize hd last next) as emp;
+    unreachable ()
+  } else {
+    rewrite (walked (prov_of ps) bsize hd last next)
+         as (exists* (l: list ptr). seg (prov_of ps) bsize hd l last ** free_block last bsize next ** pure (cell_ok (prov_of ps) last));
+    free_block_elim last bsize next;
+    with v. assert (struct_mi_block_s_pts_to last 1.0R v);
+    struct_mi_block_s_forget last;
+  }
+}
+
+(* Relink the walked list's last block to `lfree`: the walked list heads the
+   new `local_free` *)
+ghost fn walk_link (ps: ptr) (bsize: SZ.t) (hd last free lfree: ptr)
+  (#pre: list ptr) (#v: struct_mi_block_s) (#l1 #l2: list ptr)
+  requires seg (prov_of ps) bsize hd pre last ** struct_mi_block_s_pts_to last 1.0R v ** block_tail last bsize **
+           blocks (prov_of ps) bsize free l1 ** blocks (prov_of ps) bsize lfree l2
+  requires pure (encodes v.fld_next lfree /\ cell_ok (prov_of ps) last)
+  ensures  page_lists ps bsize free hd
+{
+  free_block_intro last bsize lfree;
+  unfold (blocks (prov_of ps) bsize lfree l2);
+  seg_cons_intro (prov_of ps) bsize last lfree l2 null;
+  seg_append (prov_of ps) bsize hd pre last (last :: l2) null;
+  fold (blocks (prov_of ps) bsize hd (L.append pre (last :: l2)));
+  fold (page_lists ps bsize free hd)
+}

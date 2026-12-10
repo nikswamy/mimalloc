@@ -90,6 +90,7 @@ static inline void mi_free_block_local(mi_page_t* page, _plain mi_block_t* block
   _requires(!was_guarded && !memtag)
   _requires(_inline_pulse(MiPal.region $(block) (SizeT.v $(page->block_size))))
   _requires(_inline_pulse(pure (MiPal.cell_ok (prov_of $(page->page_start)) $(block) /\ aligned $(block) 8sz /\ SizeT.v $(page->block_size) >= 8)))
+  _requires(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start)))) _ensures(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
   _requires(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
   _requires(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
   _ensures(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))

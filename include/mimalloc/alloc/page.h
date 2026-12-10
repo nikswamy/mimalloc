@@ -23,10 +23,18 @@ mi_decl_restrict void* _mi_malloc_generic_no_sample(mi_theap_t* theap, size_t si
 
 void          _mi_page_retire(mi_page_t* page) mi_attr_noexcept
   _requires(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
-  _ensures(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)));       // free the page if there are no other pages with many free blocks
+  _ensures(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
+  _requires(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused)))) _ensures(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+  _ensures(_inline_pulse(pure ($(page->page_start) == $(_old(page->page_start)))))
+  _ensures(page->block_size == _old(page->block_size))
+  _requires(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start)))) _ensures(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))));       // free the page if there are no other pages with many free blocks
 void          _mi_page_unfull(mi_page_t* page)
   _requires(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
-  _ensures(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)));
+  _ensures(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
+  _requires(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused)))) _ensures(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+  _ensures(_inline_pulse(pure ($(page->page_start) == $(_old(page->page_start)))))
+  _ensures(page->block_size == _old(page->block_size))
+  _requires(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start)))) _ensures(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))));
 bool          _mi_page_free(mi_page_t* page, mi_page_queue_t* pq);     // false if page release is delayed
 void          _mi_page_abandon(mi_page_t* page, mi_page_queue_t* pq, bool owner_done);  // abandon the page, to be picked up by another thread...
 void          _mi_deferred_free(mi_theap_t* theap, bool force);
@@ -226,7 +234,9 @@ static inline size_t mi_page_committed(const mi_page_t* page) {
   return (slice_committed == 0 ? mi_page_size(page) : slice_committed - mi_page_slice_offset_of(page,0));
 }
 
-static inline size_t mi_page_used(const mi_page_t* page) {
+static inline size_t mi_page_used(const mi_page_t* page)
+  _requires(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+{
   mi_assert_internal(page != NULL);
   return mi_xused_used_count(page->xused);
 }
@@ -258,7 +268,9 @@ static inline size_t mi_page_last_alloc(const mi_page_t* page) {
 
 // are all blocks in a page freed?
 // note: needs up-to-date used count, (as the `xthread_free` list may not be empty). see `_mi_page_collect_free`.
-static inline bool mi_page_all_free(const mi_page_t* page) {
+static inline bool mi_page_all_free(const mi_page_t* page)
+  _requires(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+{
   mi_assert_internal(page != NULL);
   return (mi_page_used(page)==0);
 }
@@ -649,6 +661,10 @@ static inline void mi_page_qsbr_enqueue(mi_page_t* page, mi_theap_t* theap) {
 static inline void _mi_page_qsbr_clear(mi_page_t* page)
   _requires(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
   _ensures(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
+  _requires(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused)))) _ensures(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+  _ensures(_inline_pulse(pure ($(page->page_start) == $(_old(page->page_start)))))
+  _ensures(page->block_size == _old(page->block_size))
+  _requires(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start)))) _ensures(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
 {
 #if MI_QSBR
   mi_page_qsbr_unlink(page);
@@ -897,7 +913,7 @@ static inline bool mi_ptr_decode_canary_is_freed(uint32_t canary) {
 
 // Is `next` an aligned link inside the committed blocks of the page? (used to detect use-after-free writes in free lists
 // that are not encoded, as encoded links are already validated by `mi_block_decode`)
-static inline bool mi_block_next_is_valid(const mi_page_t* page, const mi_block_t* next, size_t capacity_size) {
+static inline bool mi_block_next_is_valid(const mi_page_t* page, _plain const mi_block_t* next, size_t capacity_size) {
   const mi_addr_t ofs = mi_addr(next) - mi_addr(mi_page_start(page));
   return (ofs < capacity_size && ofs % MI_INTPTR_SIZE == 0);
 }
