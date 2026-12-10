@@ -46,6 +46,28 @@ terms of the MIT license. A copy of the license can be found in the file
 #else
  #define MI_ATOMIC_VAR_INIT(x)    ATOMIC_VAR_INIT(x)
 #endif
+#elif defined(C2PULSE)
+// Verification with PAL (see `pal/README.md`): PAL does not model C11 atomics yet. Under
+// `C2PULSE` only, atomic loads and stores are plain accesses. This is sound for code proved
+// under exclusive ownership, since every access in the model needs a permission for the cell.
+// Read-modify-write operations go through `mi_pal_atomic_rmw`, whose precondition is
+// unsatisfiable: a function that reaches one fails verification, rather than silently
+// being given sequential semantics.
+#include "pal.h"
+#define  _Atomic(tp)              tp
+#define  MI_ATOMIC_VAR_INIT(x)    x
+#define  mi_atomic(name)          mi_pal_atomic_##name
+#define  mi_memory_order(name)    0
+uintptr_t mi_pal_atomic_rmw(void) _requires(1 == 0);
+#define  mi_pal_atomic_load_explicit(p,mo)                              (*(p))
+#define  mi_pal_atomic_store_explicit(p,x,mo)                           ((void)(*(p) = (x)))
+#define  mi_pal_atomic_exchange_explicit(p,x,mo)                        ((__typeof__(*(p)))mi_pal_atomic_rmw())
+#define  mi_pal_atomic_fetch_add_explicit(p,x,mo)                       ((__typeof__(*(p)))mi_pal_atomic_rmw())
+#define  mi_pal_atomic_fetch_sub_explicit(p,x,mo)                       ((__typeof__(*(p)))mi_pal_atomic_rmw())
+#define  mi_pal_atomic_fetch_and_explicit(p,x,mo)                       ((__typeof__(*(p)))mi_pal_atomic_rmw())
+#define  mi_pal_atomic_fetch_or_explicit(p,x,mo)                        ((__typeof__(*(p)))mi_pal_atomic_rmw())
+#define  mi_pal_atomic_compare_exchange_weak_explicit(p,e,d,ms,mf)      ((bool)mi_pal_atomic_rmw())
+#define  mi_pal_atomic_compare_exchange_strong_explicit(p,e,d,ms,mf)    ((bool)mi_pal_atomic_rmw())
 #elif defined(_MSC_VER) && !defined(__clang__)
 // Use MSVC C wrapper for C11 atomics
 #define  _Atomic(tp)              tp

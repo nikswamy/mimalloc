@@ -23,7 +23,9 @@ terms of the MIT license. A copy of the license can be found in the file
 ----------------------------------------------------------- */
 
 // Index a block in a page (with its memory tag if `memtag` is set)
-static inline mi_block_t* mi_page_block_at(const mi_page_t* page, size_t block_size, size_t i, bool memtag) {
+static inline mi_block_t* mi_page_block_at(const mi_page_t* page, size_t block_size, size_t i, bool memtag)
+  _ensures(_inline_pulse(rewrites_to $(return) (MiPal.block_at $(page->page_start) $(block_size) $(i))))
+{
   mi_assert_internal(page != NULL);
   mi_assert_internal(i <= page->reserved);
   mi_block_t* const block = (mi_block_t*)(mi_page_start(page) + (i * block_size));
@@ -31,7 +33,9 @@ static inline mi_block_t* mi_page_block_at(const mi_page_t* page, size_t block_s
 }
 
 // The block following `block` (with its memory tag if `memtag` is set)
-static inline mi_block_t* mi_block_after(mi_block_t* block, size_t block_size, bool memtag) {
+static inline mi_block_t* mi_block_after(_plain mi_block_t* block, size_t block_size, bool memtag)
+  _ensures(_inline_pulse(pure ($(return) == $(block) +! $(block_size))))
+{
   mi_block_t* const next = (mi_block_t*)((uint8_t*)block + block_size);
   return (memtag ? (mi_block_t*)mi_memtag_load(next) : next);
 }
@@ -951,6 +955,12 @@ static void mi_page_free_list_extend_secure(mi_theap_t* const theap, mi_page_t* 
 }
 
 static mi_decl_noinline void mi_page_free_list_extend( mi_page_t* const page, const size_t bsize, const size_t extend, const bool memtag)
+  _requires(_inline_pulse(pure (MiPal.ext_ok $(page->page_start) $(bsize) (UInt16.v $(page->capacity)) $(extend))))
+  _requires(_inline_pulse(MiPal.region (MiPal.block_at $(page->page_start) $(bsize) $((size_t)page->capacity)) (SizeT.v $(extend) * SizeT.v $(bsize))))
+  _requires(_inline_pulse(exists* (l0: list ptr). MiPal.blocks (prov_of $(page->page_start)) $(bsize) $(page->free) l0))
+  _ensures(_inline_pulse(exists* (l: list ptr). MiPal.blocks (prov_of $(page->page_start)) $(bsize) $(page->free) l))
+  _ensures(_inline_pulse(pure ($(page->page_start) == $(_old(page->page_start)))))
+  _ensures(page->capacity == _old(page->capacity) && page->reserved == _old(page->reserved) && page->block_size == _old(page->block_size))
 {
   #if !MI_SECURE_RANDOM_EXTEND
   mi_assert_internal(page->free == NULL);
@@ -965,14 +975,32 @@ static mi_decl_noinline void mi_page_free_list_extend( mi_page_t* const page, co
 
   // initialize a sequential free list
   mi_block_t* const last = mi_page_block_at(page, bsize, page->capacity + extend - 1, false);
+  _ghost_stmt(MiPal.ext_bounds $(page->page_start) $(bsize) (UInt16.v $(page->capacity)) $(extend)
+                $((size_t)page->capacity) (Pulse.Lib.C.SizeT.sub_wrap (Pulse.Lib.C.SizeT.add_wrap $((size_t)page->capacity) $(extend)) 1sz));
+  _ghost_stmt(MiPal.ext_init (prov_of $(start)) $(bsize) $(start) $(extend));
   mi_block_t* block = start;
-  while (mi_addr(block) < mi_addr(last)) {
+  while (mi_addr(block) < mi_addr(last))
+    _invariant(_inline_pulse(MiPal.ext_inv (prov_of $(start)) $(bsize) $(start) $(block) (SizeT.v $(extend))))
+    _invariant(_inline_pulse(pure (addr_of $(last) == addr_of $(start) + (SizeT.v $(extend) - 1) * SizeT.v $(bsize)
+                                   /\ prov_of $(last) == prov_of $(start)
+                                   /\ prov_of $(start) == prov_of $(page->page_start))))
+    _invariant(_inline_pulse(exists* (l0: list ptr). MiPal.blocks (prov_of $(page->page_start)) $(bsize) $(page->free) l0))
+    _invariant(_inline_pulse(pure ($(page->page_start) == $(_old(page->page_start)))))
+    _invariant(page->capacity == _old(page->capacity) && page->reserved == _old(page->reserved) && page->block_size == _old(page->block_size))
+  {
+    _ghost_stmt(MiPal.ext_open (prov_of $(start)) $(bsize) $(start) $(block) (SizeT.v $(extend)));
     mi_block_t* const next = mi_block_after(block, bsize, memtag);
     mi_block_set_next(page,block,next);
+    _ghost_stmt(MiPal.ext_close (prov_of $(start)) $(bsize) $(start) $(block) $(next) (SizeT.v $(extend)));
     block = next;
   }
+  _ghost_stmt(MiPal.ext_exit (prov_of $(start)) $(bsize) $(start) $(block) $(last) (SizeT.v $(extend)));
   // prepend to free list (usually `NULL`); here `block` is `last` with its memory tag
+  _ghost_stmt(MiPal.retarget_uninit $(last) $((memtag ? block : last)));
   mi_block_set_next(page, (memtag ? block : last), page->free);
+  _ghost_stmt(MiPal.retarget_block $((memtag ? block : last)) $(last));
+  _ghost_stmt(MiPal.free_block_intro $(last) $(bsize) $(page->free));
+  _ghost_stmt(MiPal.ext_finish (prov_of $(start)) (prov_of $(page->page_start)) $(bsize) $(start) $(last) $(page->free));
   page->free = start;
 }
 

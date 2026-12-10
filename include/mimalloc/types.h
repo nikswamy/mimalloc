@@ -238,8 +238,8 @@ typedef struct mi_decl_align(64) mi_page_s {
   _Atomic(struct mi_page_s*) self;             // points to the actual page info (for pages that span multiple slices)
   #endif
   _Atomic(mi_thread_id_t)   xthread_id;        // thread this page belongs to. (= `theap->thread_id (or 0 or 4 if abandoned) | page_flags`)
-  mi_block_t*               free;              // list of available free blocks (`malloc` allocates from this list)
-  mi_block_t*               local_free;        // list of deferred free blocks by this thread (migrates to `free`)
+  _core_ref mi_block_t*               free;              // list of available free blocks (`malloc` allocates from this list)
+  _core_ref mi_block_t*               local_free;        // list of deferred free blocks by this thread (migrates to `free`)
   size_t                    block_size;        // const: size available in each block (always `>0`)
   mi_used_t                 xused;             // number of blocks in use (including blocks in `thread_free`) (and the allocated count for statistics)
   #if MI_SIZE_SIZE < 8
@@ -247,7 +247,7 @@ typedef struct mi_decl_align(64) mi_page_s {
   uint16_t                  xlast_alloc;       // for sampling; on 64-bit platforms it is in bits 48..63 of xused.
   #endif
 
-  uint8_t*                  page_start;        // const: start of the blocks (on CHERI, the capability from which all blocks are derived)
+  _core_ref uint8_t*                  page_start;        // const: start of the blocks (on CHERI, the capability from which all blocks are derived)
   #if MI_FREE_IS_CHECKED
   _Atomic(size_t)           capacity_size;     // byte size of committed blocks (read by non-owning threads on free)
   #endif
@@ -259,11 +259,11 @@ typedef struct mi_decl_align(64) mi_page_s {
 
   // next cache line
   _Atomic(mi_thread_free_t) xthread_free;      // list of deferred free blocks freed by other threads (= `mi_block_t* | (1 if owned)`)
-  mi_theap_t*               theap;             // the theap owning this page (may not be valid or NULL for abandoned pages)
-  mi_heap_t*                heap;              // const: the heap owning this page
+  _core_ref mi_theap_t*               theap;             // the theap owning this page (may not be valid or NULL for abandoned pages)
+  _core_ref mi_heap_t*                heap;              // const: the heap owning this page
 
-  struct mi_page_s*         next;              // next page owned by the theap with the same `block_size`
-  struct mi_page_s*         prev;              // previous page owned by the theap with the same `block_size`
+  _core_ref struct mi_page_s*         next;              // next page owned by the theap with the same `block_size`
+  _core_ref struct mi_page_s*         prev;              // previous page owned by the theap with the same `block_size`
   mi_memid_t                memid;             // const: provenance of the page memory
 
   #if (MI_ENCODE_FREELIST || MI_PADDING)

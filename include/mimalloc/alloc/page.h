@@ -59,7 +59,7 @@ static inline size_t mi_page_block_size(const mi_page_t* page) {
 }
 
 // Page start
-static inline uint8_t* mi_page_start(const mi_page_t* page) {
+static inline uint8_t* mi_page_start(const mi_page_t* page) _ensures(_inline_pulse(rewrites_to $(return) $(page->page_start))) {
   return page->page_start;
 }
 
@@ -750,14 +750,14 @@ static inline bool mi_is_in_same_page(const void* p, const void* q) {
 // The inputs to encode the free list links of a page; these can be loaded once before a loop
 // (as in a CAS loop where the compiler cannot hoist the loads from the page).
 typedef struct mi_page_codec_s {
-  const mi_page_t* page;
+  _core_ref const mi_page_t* page;
   #if (MI_ENCODE_FREELIST || MI_PADDING)
   uint8_t*         page_start;
   mi_addr_t        keys[2];
   #endif
 } mi_page_codec_t;
 
-static inline mi_page_codec_t mi_page_codec(const mi_page_t* page) {
+static inline mi_page_codec_t mi_page_codec(_plain const mi_page_t* page) {
   mi_page_codec_t codec;
   codec.page = page;
   #if (MI_ENCODE_FREELIST || MI_PADDING)
@@ -895,7 +895,13 @@ static inline bool mi_block_next_is_valid(const mi_page_t* page, const mi_block_
 }
 
 // Decode the free list link `x` stored in `block`; `valid` is false if the link was corrupted
-static inline mi_block_t* mi_block_decode(const mi_page_t* page, const mi_block_t* block, mi_encoded_t x, bool* valid) {
+static inline mi_block_t* mi_block_decode(const mi_page_t* page, _plain const mi_block_t* block, mi_encoded_t x, _out bool* valid)
+  _requires(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
+  _requires(_inline_pulse(pure (MiPal.link_ok $(page->page_start) $(x))))
+  _ensures(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
+  _ensures(_inline_pulse(pure (MiPal.decoded $(page->page_start) $(x) $(return))))
+  _ensures(*valid)
+{
   #if MI_ENCODE_FREELIST
   const mi_page_codec_t codec = mi_page_codec(page);
   return (mi_block_t*)mi_ptr_decode(&codec, mi_addr(block), x, valid);
@@ -907,7 +913,9 @@ static inline mi_block_t* mi_block_decode(const mi_page_t* page, const mi_block_
   #endif
 }
 
-static inline mi_encoded_t mi_block_encode(const mi_page_codec_t* codec, const mi_block_t* block, const mi_block_t* next) {
+static inline mi_encoded_t mi_block_encode(_plain const mi_page_codec_t* codec, _plain const mi_block_t* block, _plain const mi_block_t* next)
+  _ensures(_inline_pulse(pure (MiPal.encodes $(return) $(next))))
+{
   #if MI_ENCODE_FREELIST
   return mi_ptr_encode(codec, mi_addr(block), next);
   #else
@@ -916,14 +924,19 @@ static inline mi_encoded_t mi_block_encode(const mi_page_codec_t* codec, const m
   #endif
 }
 
-static inline mi_encoded_t mi_block_link(const mi_block_t* block) {
+static inline mi_encoded_t mi_block_link(const mi_block_t* block) _ensures(return == block->next) {
   mi_track_mem_defined(block,sizeof(mi_block_t));
   const mi_encoded_t x = mi_atomic_load_relaxed(&block->next);
   mi_track_mem_noaccess(block,sizeof(mi_block_t));
   return x;
 }
 
-static inline mi_block_t* mi_block_next(const mi_page_t* page, const mi_block_t* block) {
+static inline mi_block_t* mi_block_next(const mi_page_t* page, const mi_block_t* block)
+  _requires(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
+  _requires(_inline_pulse(pure (MiPal.link_ok $(page->page_start) $(block->next))))
+  _ensures(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(page->page_start))))
+  _ensures(_inline_pulse(pure (MiPal.decoded $(page->page_start) $(block->next) $(return))))
+{
   const mi_encoded_t x = mi_block_link(block);
   bool valid;
   mi_block_t* const next = mi_block_decode(page, block, x, &valid);
@@ -933,13 +946,19 @@ static inline mi_block_t* mi_block_next(const mi_page_t* page, const mi_block_t*
   return next;
 }
 
-static inline void mi_block_set_next_ex(const mi_page_codec_t* codec, mi_block_t* block, const mi_block_t* next) {
+static inline void mi_block_set_next_ex(_plain const mi_page_codec_t* codec, _plain mi_block_t* block, _plain const mi_block_t* next)
+  _requires(_inline_pulse(struct_mi_block_s_pts_to_uninit $(block)))
+  _ensures(_inline_pulse(exists* (v: $type(mi_block_t)). struct_mi_block_s_pts_to $(block) 1.0R v ** pure (MiPal.encodes v.fld_next $(next))))
+{
   mi_track_mem_undefined(block,sizeof(mi_block_t));
   mi_atomic_store_relaxed(&block->next, mi_block_encode(codec, block, next));
   mi_track_mem_noaccess(block,sizeof(mi_block_t));
 }
 
-static inline void mi_block_set_next(const mi_page_t* page, mi_block_t* block, const mi_block_t* next) {
+static inline void mi_block_set_next(_plain const mi_page_t* page, _plain mi_block_t* block, _plain const mi_block_t* next)
+  _requires(_inline_pulse(struct_mi_block_s_pts_to_uninit $(block)))
+  _ensures(_inline_pulse(exists* (v: $type(mi_block_t)). struct_mi_block_s_pts_to $(block) 1.0R v ** pure (MiPal.encodes v.fld_next $(next))))
+{
   const mi_page_codec_t codec = mi_page_codec(page);
   mi_block_set_next_ex(&codec, block, next);
 }

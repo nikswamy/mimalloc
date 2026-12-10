@@ -17,6 +17,7 @@ terms of the MIT license. A copy of the license can be found in the file
 #include <stdint.h>   // int64_t etc
 #include <stdbool.h>  // bool
 #include <limits.h>   // LONG_MAX
+#include "pal.h"      // PAL verification annotations (empty unless C2PULSE)
 
 // Header availability for builds that do not use CMake.
 #if !defined(MI_HAS_UNISTDH) && !defined(_WIN32)
@@ -157,7 +158,10 @@ typedef uintptr_t             mi_addr_t;
 #endif
 
 // Get the address part of a pointer (without provenance or memory tag)
-static inline mi_addr_t mi_addr(const void* p) {
+static inline mi_addr_t mi_addr(_plain const void* p)
+  _ensures(_inline_pulse(pure (MiPal.encodes $(return) $(p))))
+{
+  _ghost_stmt(MiPal.addr_logand_ones ());
   #if MI_CHERI
   return (mi_addr_t)__builtin_cheri_address_get(p);
   #else
@@ -186,7 +190,9 @@ static inline void* mi_ptr_from_addr(mi_addr_t addr) {
 
 typedef mi_addr_t mi_addr_tagged_t;
 
-static inline mi_addr_tagged_t mi_ptr_pack(const void* p) {
+static inline mi_addr_tagged_t mi_ptr_pack(_plain const void* p)
+  _ensures(_inline_pulse(pure (MiPal.encodes $(return) $(p))))
+{
   #if MI_CHERI
   return (mi_addr_tagged_t)mi_addr(p);
   #else
@@ -195,7 +201,16 @@ static inline mi_addr_tagged_t mi_ptr_pack(const void* p) {
 }
 
 // Restore the saved address and memory tag, using `auth` for capability authority
-static inline void* mi_ptr_unpack(const void* auth, mi_addr_tagged_t addrt) {
+// (PAL: trusted. Without CHERI the cast below is PNVI-ae-udi's integer-to-pointer
+// cast, choosing the exposed allocation of `auth`; this is the contract of Palow's
+// `Expose.uintptr_to_ptr` with that choice.)
+_pal_admit
+static inline void* mi_ptr_unpack(_plain const void* auth, mi_addr_tagged_t addrt)
+  _requires(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(auth))))
+  _requires(_inline_pulse(pure (Pulse.Lib.C.Palow.Expose.in_footprint (prov_of $(auth)) (UInt64.v $(addrt)))))
+  _ensures(_inline_pulse(Pulse.Lib.C.Palow.Expose.exposed (prov_of $(auth))))
+  _ensures(_inline_pulse(pure (addr_of $(return) == UInt64.v $(addrt) /\ prov_of $(return) == prov_of $(auth))))
+{
   #if MI_CHERI
   return mi_ptr_with_addr(auth, (mi_addr_t)addrt);
   #else

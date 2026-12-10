@@ -124,7 +124,7 @@ static inline void* mi_ptr_memtag_meta(const void* p) {
 static inline size_t mi_memtag_cpu_line_size(void);
 static inline void  mi_memtag_check(const void* p);
 static inline void* mi_memtag_random(void* p, size_t exclude);
-static inline void* mi_memtag_load(void* p);
+static inline void* mi_memtag_load(_plain void* p) _ensures(_inline_pulse(pure ($(return) == $(p))));
 static inline void  mi_memtag_store(void* p, size_t size);
 static inline void  mi_memtag_store_zero(void* p, size_t size);
 static inline size_t mi_memtag_exclude_tag(const void* p, size_t exclude);
@@ -177,7 +177,7 @@ static inline void* mi_memtag_random(void* p, size_t exclude) {
 }
 
 // Return `p` with the tag of the memory unit at `p` (`ldg`)
-static inline void* mi_memtag_load(void* p) {
+static inline void* mi_memtag_load(_plain void* p) {
   void* q = p;
   __asm__ __volatile__ (MI_MEMTAG_ASM "ldg %0, [%1]" : "+r"(q) : "r"(p) : "memory");
   return q;
@@ -382,7 +382,7 @@ static inline void* mi_memtag_meta_init_class(void* p, size_t size, size_t idx) 
 static inline size_t mi_memtag_cpu_line_size(void)             { return 0; }
 static inline void  mi_memtag_check(const void* p)             { MI_UNUSED(p); }
 static inline void* mi_memtag_random(void* p, size_t exclude)  { MI_UNUSED(exclude); return p; }
-static inline void* mi_memtag_load(void* p)                    { return p; }
+static inline void* mi_memtag_load(_plain void* p)                    { return p; }
 static inline void  mi_memtag_store(void* p, size_t size)      { MI_UNUSED(p); MI_UNUSED(size); }
 static inline void  mi_memtag_store_zero(void* p, size_t size) { MI_UNUSED(p); MI_UNUSED(size); }
 static inline size_t mi_memtag_exclude_tag(const void* p, size_t exclude) { MI_UNUSED(p); return exclude; }
