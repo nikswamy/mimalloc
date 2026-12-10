@@ -34,8 +34,8 @@ FUNCS := mi_addr mi_ptr_pack mi_memtag_load mi_page_start mi_page_codec \
 FUNCS += $(EXTRA_FUNCS)
 
 HEADERS := $(shell find $(ROOT)/include -name '*.h') pal-config.h
-# .c files #included by the SOURCES
-INCLUDED_C := $(ROOT)/src/alloc/free.c
+# Files #included by the SOURCES outside include/
+INCLUDED_C := $(ROOT)/src/alloc/free.c $(ROOT)/src/alloc/page.h
 
 .PHONY: all translate verify clean
 all: verify
