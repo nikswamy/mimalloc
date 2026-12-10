@@ -22,9 +22,10 @@ terms of the MIT license. A copy of the license can be found in the file
 
 
 // forward declarations
-mi_decl_nodiscard static bool mi_check_padding_on_free(const mi_page_t* page, const mi_block_t* block, bool is_guarded, size_t* usable_size);
-mi_decl_nodiscard static bool mi_check_double_free(const mi_page_t* page, const mi_block_t* block);
-static size_t mi_page_usable_size_of(const mi_page_t* page, const mi_block_t* block, bool was_guarded);
+mi_decl_nodiscard static bool mi_check_padding_on_free(const mi_page_t* page, _plain const mi_block_t* block, bool is_guarded, _out size_t* usable_size)
+  _requires(!is_guarded) _ensures(return);
+mi_decl_nodiscard static bool mi_check_double_free(const mi_page_t* page, _plain const mi_block_t* block) _ensures(return);
+static size_t mi_page_usable_size_of(const mi_page_t* page, _plain const mi_block_t* block, bool was_guarded);
 
 #if (MI_DEBUG>0) && !MI_TRACK_ENABLED && !MI_TSAN
 // Fill a block with a debug pattern, preserving the first `heap->debug_fill_preserve` bytes
@@ -61,7 +62,9 @@ static inline void mi_debug_fill_mt(const mi_page_t* page, void* block, int c, s
 // Prepare a block for freeing: retag memory tagged blocks (which also zeroes small blocks), or at `MI_SECURE>=3`
 // zero the block up to `MI_ZERO_ON_FREE_MAX` bytes (so only small blocks are fully zero, see `mi_page_is_zero_on_free`).
 // The padding is never cleared as it marks the block as freed.
-static inline mi_block_t* mi_block_free_clear(const mi_page_t* page, mi_block_t* block, bool was_guarded, bool memtag) {
+static inline mi_block_t* mi_block_free_clear(const mi_page_t* page, _plain mi_block_t* block, bool was_guarded, bool memtag)
+  _requires(!memtag) _ensures(_inline_pulse(rewrites_to $(return) $(block)))
+{
   if (was_guarded) return block;
   if (memtag) {
     // the first and last block of a page always have a tag of their class (see `mi_memtag_blocks_init`)
@@ -83,16 +86,22 @@ static mi_decl_noinline mi_decl_cold void mi_free_double_immediate(const mi_page
 }
 #endif
 
-static inline void mi_free_block_local(mi_page_t* page, mi_block_t* block, bool was_guarded, bool check_full, bool memtag)
+static inline void mi_free_block_local(mi_page_t* page, _plain mi_block_t* block, bool was_guarded, bool check_full, bool memtag)
+  _requires(!was_guarded && !memtag)
+  _requires(_inline_pulse(MiPal.region $(block) (SizeT.v $(page->block_size))))
+  _requires(_inline_pulse(pure (MiPal.cell_ok (prov_of $(page->page_start)) $(block) /\ aligned $(block) 8sz /\ SizeT.v $(page->block_size) >= 8)))
+  _requires(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(page->xused))))
+  _requires(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
+  _ensures(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
 {
   // checks
   size_t usable_size;
-  if mi_unlikely(!mi_check_padding_on_free(page, block, was_guarded, &usable_size)) return;
+  if mi_unlikely(!mi_check_padding_on_free(page, block, was_guarded, &usable_size)) { _ghost_stmt(MiPal.dead_region $(block) (SizeT.v $(page->block_size))); return; }
   #if MI_SECURE>=1
   // cheap check for an immediate double free (other double frees are detected on allocation or when the page is freed)
   if mi_unlikely(block == page->local_free) { mi_free_double_immediate(page, block); return; }
   #endif
-  if mi_unlikely(!mi_check_double_free(page,block)) return;  // usually checked with padding
+  if mi_unlikely(!mi_check_double_free(page,block)) { _ghost_stmt(MiPal.dead_region $(block) (SizeT.v $(page->block_size))); return; }  // usually checked with padding
 
   block = mi_block_free_clear(page, block, was_guarded, memtag);  // (before tracking the free)
   mi_track_free_size(block, usable_size);
@@ -106,7 +115,9 @@ static inline void mi_free_block_local(mi_page_t* page, mi_block_t* block, bool 
   mi_used_t xused = page->xused;
   mi_block_t* lfree = page->local_free;
   xused.used_alloc--;
+  _ghost_stmt(MiPal.push_open $(page->page_start) $(page->block_size) $(block) $(page->free) $(lfree));
   mi_block_set_next(page, block, lfree);
+  _ghost_stmt(MiPal.push_close $(page->page_start) $(page->block_size) $(block) $(page->free) $(lfree));
   page->xused = xused;
   page->local_free = block;
   const bool is_empty = (mi_xused_used_count(xused) == 0);
@@ -908,7 +919,7 @@ static inline bool mi_block_could_be_double_free(const mi_page_t* page, const mi
 }
 
 // check if `block` was free'd before
-static inline bool mi_check_double_free(const mi_page_t* page, const mi_block_t* block) {
+static inline bool mi_check_double_free(const mi_page_t* page, _plain const mi_block_t* block) {
   if mi_unlikely(mi_block_could_be_double_free(page,block))  // quick check: contains a valid free list link?
   {
     // Suspicious: the block contains a valid free list link -- maybe a double free?
@@ -918,7 +929,7 @@ static inline bool mi_check_double_free(const mi_page_t* page, const mi_block_t*
   else return true;
 }
 #else
-static inline bool mi_check_double_free(const mi_page_t* page, const mi_block_t* block) {
+static inline bool mi_check_double_free(const mi_page_t* page, _plain const mi_block_t* block) {
   MI_UNUSED(page);
   MI_UNUSED(block);
   return true;
@@ -947,7 +958,7 @@ static inline bool mi_page_decode_padding(const mi_page_t* page, const mi_block_
 }
 
 // Return the exact usable size of a block.
-static size_t mi_page_usable_size_of(const mi_page_t* page, const mi_block_t* block, bool is_guarded) {
+static size_t mi_page_usable_size_of(const mi_page_t* page, _plain const mi_block_t* block, bool is_guarded) {
   if mi_unlikely(is_guarded) {
     const size_t bsize = mi_page_block_size(page);
     return (bsize - _mi_os_page_size());
@@ -982,7 +993,7 @@ void _mi_padding_shrink(const mi_page_t* page, const mi_block_t* block, const si
   mi_track_mem_noaccess(padding,sizeof(mi_padding_t));
 }
 #else
-static inline size_t mi_page_usable_size_of(const mi_page_t* page, const mi_block_t* block, bool is_guarded) {
+static inline size_t mi_page_usable_size_of(const mi_page_t* page, _plain const mi_block_t* block, bool is_guarded) {
   MI_UNUSED(block);
   if mi_unlikely(is_guarded) {
     const size_t bsize = mi_page_block_size(page);
@@ -1026,7 +1037,7 @@ static bool mi_verify_padding(const mi_page_t* page, const mi_block_t* block, si
   return ok;
 }
 
-mi_decl_nodiscard static bool mi_check_padding_on_free(const mi_page_t* page, const mi_block_t* block, bool is_guarded, size_t* usable_size) {
+mi_decl_nodiscard static bool mi_check_padding_on_free(const mi_page_t* page, _plain const mi_block_t* block, bool is_guarded, _out size_t* usable_size) {
   if mi_unlikely(is_guarded) {
     const size_t bsize = mi_page_block_size(page);
     *usable_size = (bsize - _mi_os_page_size());
@@ -1050,7 +1061,7 @@ mi_decl_nodiscard static bool mi_check_padding_on_free(const mi_page_t* page, co
 
 #else
 
-mi_decl_nodiscard static bool mi_check_padding_on_free(const mi_page_t* page, const mi_block_t* block, bool is_guarded, size_t* usable_size) {
+mi_decl_nodiscard static bool mi_check_padding_on_free(const mi_page_t* page, _plain const mi_block_t* block, bool is_guarded, _out size_t* usable_size) {
   *usable_size = mi_page_usable_size_of(page,block,is_guarded);
   return true;
 }

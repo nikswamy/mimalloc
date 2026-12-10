@@ -470,3 +470,46 @@ ghost fn pop_undo (auth: ptr) (bsize: SZ.t) (hd: ptr) (#v: struct_mi_block_s) (#
   seg_cons_intro (prov_of auth) bsize hd n tl null;
   fold (blocks (prov_of auth) bsize hd (hd :: tl))
 }
+
+(* ---------------------------------------------------------------------------
+   Pushing a freed block (`mi_free_block_local`)
+   --------------------------------------------------------------------------- *)
+
+(* A page's two thread-local free lists, `free` and `local_free` *)
+let page_lists (ps: ptr) (bsize: SZ.t) (free lfree: ptr) : slprop =
+  exists* (l1 l2: list ptr). blocks (prov_of ps) bsize free l1 ** blocks (prov_of ps) bsize lfree l2
+
+(* Turn a freed block back into a link cell and a tail *)
+ghost fn push_open (ps: ptr) (bsize: SZ.t) (b free lfree: ptr)
+  requires page_lists ps bsize free lfree ** region b (SZ.v bsize)
+  requires pure (aligned b 8sz /\ SZ.v bsize >= 8)
+  ensures  struct_mi_block_s_pts_to_uninit b ** block_tail b bsize
+  ensures  exists* (l1 l2: list ptr). blocks (prov_of ps) bsize free l1 ** blocks (prov_of ps) bsize lfree l2
+{
+  unfold (page_lists ps bsize free lfree);
+  carve b bsize (SZ.v bsize);
+  unfold (region (b +! bsize) (SZ.v bsize - SZ.v bsize));
+  with raw. assert (mem_pts_to (b +! bsize) 1.0R raw);
+  mem_pts_to_empty (b +! bsize) 1.0R raw;
+  rewrite (mem_pts_to (b +! bsize) 1.0R raw) as emp
+}
+
+(* The block, now linked to the old `local_free`, heads the new one *)
+ghost fn push_close (ps: ptr) (bsize: SZ.t) (b free lfree: ptr) (#v: struct_mi_block_s) (#l1 #l2: list ptr)
+  requires struct_mi_block_s_pts_to b 1.0R v ** block_tail b bsize
+  requires blocks (prov_of ps) bsize free l1 ** blocks (prov_of ps) bsize lfree l2
+  requires pure (encodes v.fld_next lfree /\ cell_ok (prov_of ps) b)
+  ensures  page_lists ps bsize free b
+{
+  free_block_intro b bsize lfree;
+  unfold (blocks (prov_of ps) bsize lfree l2);
+  seg_cons_intro (prov_of ps) bsize b lfree l2 null;
+  fold (blocks (prov_of ps) bsize b (b :: l2));
+  fold (page_lists ps bsize free b)
+}
+
+(* Drop a region on a path that cannot be taken *)
+ghost fn dead_region (b: ptr) (n: nat)
+  requires region b n ** pure False
+  ensures  emp
+{ unreachable () }

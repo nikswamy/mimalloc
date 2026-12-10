@@ -21,8 +21,12 @@ mi_decl_restrict void* _mi_malloc_generic(mi_theap_t* theap, size_t size, size_t
   _ensures(_inline_pulse(MiPal.ublock $(return) $(size)));
 mi_decl_restrict void* _mi_malloc_generic_no_sample(mi_theap_t* theap, size_t size, bool zero, mi_page_t** ppage) mi_attr_noexcept mi_attr_malloc;
 
-void          _mi_page_retire(mi_page_t* page) mi_attr_noexcept;       // free the page if there are no other pages with many free blocks
-void          _mi_page_unfull(mi_page_t* page);
+void          _mi_page_retire(mi_page_t* page) mi_attr_noexcept
+  _requires(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
+  _ensures(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)));       // free the page if there are no other pages with many free blocks
+void          _mi_page_unfull(mi_page_t* page)
+  _requires(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
+  _ensures(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)));
 bool          _mi_page_free(mi_page_t* page, mi_page_queue_t* pq);     // false if page release is delayed
 void          _mi_page_abandon(mi_page_t* page, mi_page_queue_t* pq, bool owner_done);  // abandon the page, to be picked up by another thread...
 void          _mi_deferred_free(mi_theap_t* theap, bool force);
@@ -396,7 +400,7 @@ static inline size_t mi_page_memtag_parity(const mi_page_t* page) {
 // (note: the capacity is read concurrently by a non-owning thread (using the atomic `capacity_size`) but it only grows while the page
 //  has a used block; a stale capacity only means the next block is not considered, which is the same as a free just before an extension)
 // (note: we branch on the (rare) edge case instead of selecting the mask as this keeps it off the critical path of the retagging)
-static inline size_t mi_page_block_memtag_adjacent(const mi_page_t* page, const void* block, size_t bsize, size_t idx, const void** prev, const void** next) {
+static inline size_t mi_page_block_memtag_adjacent(const mi_page_t* page, _plain const void* block, size_t bsize, size_t idx, _out const void** prev, _out const void** next) {
   const uint8_t* const ublock = (const uint8_t*)mi_ptr_memtag_meta(block);
   const size_t ofs = (size_t)(mi_addr(ublock) - mi_addr(mi_page_start(page)));
   const size_t capacity_size = mi_page_capacity_size(page);
@@ -642,7 +646,10 @@ static inline void mi_page_qsbr_enqueue(mi_page_t* page, mi_theap_t* theap) {
 #endif
 }
 
-static inline void _mi_page_qsbr_clear(mi_page_t* page) {
+static inline void _mi_page_qsbr_clear(mi_page_t* page)
+  _requires(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
+  _ensures(_inline_pulse(MiPal.page_lists $(page->page_start) $(page->block_size) $(page->free) $(page->local_free)))
+{
 #if MI_QSBR
   mi_page_qsbr_unlink(page);
   mi_page_qsbr_clear(&page->qsbr);

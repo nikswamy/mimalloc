@@ -201,7 +201,9 @@ typedef union mi_used_s {
   } le;  // little-endian layout
 } mi_used_t;
 
-static inline size_t mi_xused_used_count(mi_used_t xused)    { return (xused.used_alloc & 0xFFFF); }
+static inline size_t mi_xused_used_count(mi_used_t xused)
+  _requires(_inline_pulse(pure (Union_mi_used_s.Union_mi_used_s_used_alloc? $(xused))))
+  { return (xused.used_alloc & 0xFFFF); }
 static inline size_t mi_xused_alloc_count(mi_used_t xused)   { return ((xused.used_alloc>>16) & 0xFFFF); }
 static inline mi_used_t mi_xused_used_reset(mi_used_t xused) { xused.used_alloc =  xused.used_alloc & ~0xFFFF; return xused; }
 
