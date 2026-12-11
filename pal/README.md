@@ -42,6 +42,9 @@ either the annotated one or PAL's default ownership contract.
 
 ## What is verified
 
+See `PROGRESS.md` for coverage per translation unit and every verified
+contract; regenerate it with `python3 pal/progress.py` after a verification run.
+
 Memory safety (no out-of-bounds or untyped access, and no leaked or duplicated
 block ownership except where noted) of:
 
